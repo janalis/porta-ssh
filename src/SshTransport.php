@@ -109,9 +109,18 @@ done';
     /**
      * A folder onto a folder that is there REPLACES it, as the rename here
      * did — reached only once the user answered "Overwrite". `mv` alone moved
-     * it inside, `dst/src`, and the cache then followed that layout.
+     * it inside, `dst/src`, and the cache then followed that layout. The one
+     * there is set aside first, in a folder no listing shows ({@see
+     * TEMPORARY}), removed once the move is made, put back if it is not.
      */
-    private const string RENAME = 'mkdir -p -- "$(dirname -- "$2")" && { [ ! -d "$1" ] || [ -h "$2" ] || [ ! -d "$2" ] || rm -rf -- "$2"; } && mv -f -- "$1" "$2"';
+    private const string RENAME = 'mkdir -p -- "$(dirname -- "$2")" || exit
+if [ -d "$1" ] && [ ! -h "$2" ] && [ -d "$2" ]; then
+  t=$(mktemp -d "$(dirname -- "$2")/.porta.XXXXXX") || exit
+  mv -- "$2" "$t/x" || { rmdir -- "$t"; exit 1; }
+  if mv -- "$1" "$2"; then rm -rf -- "$t"; exit 0; fi
+  mv -- "$t/x" "$2"; rmdir -- "$t"; exit 1
+fi
+mv -f -- "$1" "$2"';
     private const string REMOVE = 'rm -rf -- "$1"';
 
     /** How long the shared connection outlives its last use, in seconds. */

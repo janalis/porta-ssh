@@ -285,6 +285,27 @@ final class SshTransportTest extends TestCase
         $this->assertSame('mine', \file_get_contents($this->server->path('old/a.txt')));
         $this->assertFileDoesNotExist($this->server->path('old/new'), 'not nested');
         $this->assertFileDoesNotExist($this->server->path('old/b.txt'), 'replaced, as the local rename replaces');
+        $this->assertSame([], \glob($this->server->path('.porta.*')), 'what it replaced is gone');
+    }
+
+    /** The folder a move would replace is set aside, not removed, until the move is made: refused, it is as it was. */
+    public function testAFolderNotMovedOntoAFolderLeavesItAsItWas(): void
+    {
+        if (0 === \posix_geteuid()) {
+            $this->markTestSkipped('run as root: nothing is read-only');
+        }
+        $this->server->write('locked/new/a.txt', content: 'mine');
+        $this->server->write('old/b.txt', content: 'kept');
+        \chmod($this->server->path('locked'), permissions: 0o500); // new cannot leave it
+        try {
+            $why = $this->answer(fn (\Closure $done) => $this->transport->rename('locked/new', to: 'old', done: $done));
+        } finally {
+            \chmod($this->server->path('locked'), permissions: 0o755);
+        }
+
+        $this->assertIsString($why);
+        $this->assertSame('kept', \file_get_contents($this->server->path('old/b.txt')), 'put back');
+        $this->assertSame([], \glob($this->server->path('.porta.*')), 'nothing left aside');
     }
 
     public function testAFailedRenameSaysWhy(): void
