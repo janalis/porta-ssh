@@ -111,15 +111,18 @@ done';
      * did — reached only once the user answered "Overwrite". `mv` alone moved
      * it inside, `dst/src`, and the cache then followed that layout. The one
      * there is set aside first, in a folder no listing shows ({@see
-     * TEMPORARY}), removed once the move is made, put back if it is not —
-     * in place of whatever a cross-disk `mv` cut short left there.
+     * TEMPORARY}), removed once the move is made, put back if it is not. A
+     * cross-disk `mv` cut short may leave the target whole and the source
+     * half removed: nothing is deleted then, and the error says where the
+     * folder set aside is.
      */
     private const string RENAME = 'mkdir -p -- "$(dirname -- "$2")" || exit
 if [ -d "$1" ] && [ ! -h "$2" ] && [ -d "$2" ]; then
   t=$(mktemp -d "$(dirname -- "$2")/.porta.XXXXXX") || exit
   mv -- "$2" "$t/x" || { rmdir -- "$t"; exit 1; }
   if mv -- "$1" "$2"; then rm -rf -- "$t"; exit 0; fi
-  rm -rf -- "$2"; mv -- "$t/x" "$2" && rmdir -- "$t"; exit 1
+  if [ -e "$2" ] || [ -h "$2" ]; then echo "$2 is partly moved; what was there is at $t/x" >&2; exit 1; fi
+  mv -- "$t/x" "$2" && rmdir -- "$t"; exit 1
 fi
 mv -f -- "$1" "$2"';
     private const string REMOVE = 'rm -rf -- "$1"';
