@@ -444,4 +444,14 @@ final class SshTransportTest extends TestCase
         $this->assertFalse($this->transport->refusesLogin('ssh: connect to host example.org port 22: Connection refused'));
         $this->assertFalse($this->transport->refusesLogin('mkdir: /srv/x: Permission denied'), 'the server refusing a file is not refusing us');
     }
+
+    public function testADirectoryMovedOntoAFullOneReplacesIt(): void
+    {
+        $this->server->write('lib/old.txt', content: 'old');
+
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('src', to: 'lib', done: $done)));
+        $this->assertSame(['App.php'], \array_values(\array_diff((array) \scandir($this->server->path('lib')), ['.', '..'])));
+        $this->assertDirectoryDoesNotExist($this->server->path('src'));
+        $this->assertSame([], \glob($this->server->dir.'/.porta*'), 'nothing set aside left beside it');
+    }
 }
