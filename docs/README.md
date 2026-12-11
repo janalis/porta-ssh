@@ -46,7 +46,8 @@ still on their way to the server asks twice, like quitting with unsaved edits.
 The status bar shows the server: `⇅ example.org`. It also shows `⇡2` while
 two changes are still on their way, and is highlighted after a refusal until
 the server next says yes. A directory the server would not list is asked
-again half a minute later.
+again half a minute later, then less and less often — up to every eight
+minutes — while it keeps refusing; the toast says so once.
 
 **When the server cannot be reached** — the network went, the server
 restarted — nothing you saved is lost. The status bar shows `⌁`, your saves
