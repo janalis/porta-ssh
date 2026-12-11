@@ -75,7 +75,8 @@ exec cat -- "$1"';
     private const string PUT = self::STAT.'
 d=$(dirname -- "$1")
 mkdir -p -- "$d" || exit 2
-if [ -n "$2" ] && [ "$(stamp "$1" 2>/dev/null)" != "$2" ]; then cat >/dev/null; exit 3; fi
+if [ "$2" = absent ]; then if [ -e "$1" ] || [ -h "$1" ]; then cat >/dev/null; exit 3; fi
+elif [ -n "$2" ] && [ "$(stamp "$1" 2>/dev/null)" != "$2" ]; then cat >/dev/null; exit 3; fi
 if [ -d "$1" ]; then cat >/dev/null; echo "$1 is a folder on the server now" >&2; exit 2; fi
 t=$(mktemp "$d/.porta.XXXXXX") || exit 2
 cat > "$t" || { rm -f -- "$t"; exit 2; }
@@ -175,7 +176,11 @@ mv -f -- "$1" "$2"';
     #[\Override]
     public function put(string $path, string $bytes, ?RemoteStamp $expected, \Closure $done): void
     {
-        $stamp = null === $expected ? '' : $expected->size.' '.$expected->mtime;
+        $stamp = match (true) {
+            null === $expected => '',
+            $expected->isAbsent() => 'absent',
+            default => $expected->size.' '.$expected->mtime,
+        };
         $this->script(self::PUT, [$this->spec->remotePath($path), $stamp, (string) \strlen($bytes)], $bytes, static function (int $code, string $out, string $err) use ($done): void {
             // @noinspection ProperNullCoalescingOperatorUsageInspection -- done() takes the stamp, or the sentence saying why there is none
             $done(match (true) {
@@ -184,6 +189,20 @@ mv -f -- "$1" "$2"';
                 default => self::failure($code, $err),
             });
         });
+    }
+
+    /** The put script refuses at once — exit 3 — when anything is at the name. */
+    #[\Override]
+    public function refusesOverwrite(): bool
+    {
+        return true;
+    }
+
+    /** The rename script sets the folder there aside, moves, then removes it — or puts it back. */
+    #[\Override]
+    public function replacesFolders(): bool
+    {
+        return true;
     }
 
     /** What ssh says when no key, password or agent got in: `user@host: Permission denied (publickey).` */

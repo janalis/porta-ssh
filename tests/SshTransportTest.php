@@ -255,6 +255,23 @@ final class SshTransportTest extends TestCase
         $this->assertFileDoesNotExist($this->server->path('gone.txt'));
     }
 
+    /** Against nothing, a write is refused over anything at its name — a dangling link too — and made where nothing is. */
+    public function testAWriteAgainstNothingIsRefusedOverAnythingThere(): void
+    {
+        \symlink($this->server->path('nowhere'), $this->server->path('dangling'));
+        $this->assertTrue($this->transport->refusesOverwrite());
+        $this->assertTrue($this->transport->replacesFolders());
+
+        foreach (['README.md', 'dangling', 'src'] as $there) {
+            $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->put($there, bytes: 'mine', expected: RemoteStamp::absent(), done: $done)), $there);
+        }
+        $this->assertSame("# hi\n", \file_get_contents($this->server->path('README.md')));
+        $this->assertFileDoesNotExist($this->server->path('nowhere'), 'nothing written through the link');
+
+        $this->assertInstanceOf(RemoteStamp::class, $this->answer(fn (\Closure $done) => $this->transport->put('deep/new.txt', bytes: 'mine', expected: RemoteStamp::absent(), done: $done)));
+        $this->assertSame('mine', \file_get_contents($this->server->path('deep/new.txt')));
+    }
+
     public function testAWriteThatCannotHappenSaysWhy(): void
     {
         $this->server->write('file', content: 'x');
