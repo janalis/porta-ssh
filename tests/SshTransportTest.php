@@ -167,13 +167,9 @@ final class SshTransportTest extends TestCase
             content: "#!/bin/sh\ncase \"$*\" in *'-maxdepth 0'*) exit 0;; esac\nprintf 'f\\t5\\t1700000000.0\\tREADME.md\\0d\\t0\\t1700000000.0\\tsrc\\0'\necho \"find: './mysql-data': Permission denied\" >&2\nexit 1\n",
         );
         \chmod($bin->path('find'), permissions: 0o755);
-        $path = (string) \getenv('PATH');
-        \putenv('PATH='.$bin->dir.':'.$path);
-        try {
-            $entries = $this->answer(fn (\Closure $done): bool => $this->transport->walk('', [], $done));
-        } finally {
-            \putenv('PATH='.$path); // the folder goes with the test
-        }
+        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH'));
+
+        $entries = $this->answer(fn (\Closure $done): bool => $this->transport->walk('', [], $done));
 
         $this->assertIsArray($entries, 'not refused');
         $this->assertCount(2, $entries, 'everything it printed is kept');
@@ -362,16 +358,12 @@ final class SshTransportTest extends TestCase
         $bin = new TempProject();
         $bin->write('stat', content: "#!/bin/sh\necho 1:0\n");
         \chmod($bin->path('stat'), permissions: 0o755);
-        $path = (string) \getenv('PATH');
-        \putenv('PATH='.$bin->dir.':'.$path);
-        try {
-            $this->assertStringContainsString(
-                '/theirs.txt is on the server: not moved over',
-                (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'theirs.txt', done: $done)),
-            );
-        } finally {
-            \putenv('PATH='.$path);
-        }
+        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+
+        $this->assertStringContainsString(
+            '/theirs.txt is on the server: not moved over',
+            (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'theirs.txt', done: $done)),
+        );
         $this->assertSame(['theirs', 'mine'], [\file_get_contents($this->server->path('theirs.txt')), \file_get_contents($this->server->path('mine.txt'))]);
     }
 
