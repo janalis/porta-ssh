@@ -346,6 +346,8 @@ final class SshTransportTest extends TestCase
             $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('deep/mine.txt', to: 'deep/MINE.txt', done: $done)),
             'itself, under another case: on a disk that ignores case, the same file',
         );
+        \symlink('/nonexistent', $this->server->path('deep/link'));
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('deep/link', to: 'deep/LINK', done: $done)), 'a link renamed in case: itself too');
     }
 
     /** A folder renamed only in case is moved, not set aside: on a disk that ignores case, both names are the one folder. */
