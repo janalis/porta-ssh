@@ -332,7 +332,8 @@ final class SshTransportTest extends TestCase
         $this->server->write('theirs.txt', content: 'theirs');
         \symlink('/nonexistent', $this->server->path('dangling'));
 
-        foreach (['theirs.txt', 'dangling'] as $there) {
+        \symlink($this->server->path('mine.txt'), $this->server->path('alias'));
+        foreach (['theirs.txt', 'dangling', 'alias'] as $there) {
             $this->assertStringContainsString(
                 "/{$there} is on the server: not moved over",
                 (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: $there, done: $done)),

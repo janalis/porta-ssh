@@ -129,12 +129,12 @@ fi
 mv -f -- "$1" "$2"';
     /**
      * {@see RENAME} onto a name where nothing may be: anything there — a link
-     * to nothing too — is refused, untouched; but not the file itself, under
-     * another case on a disk that ignores case. Asked, then moved: what lands
+     * to nothing too, a link to the file itself too — is refused, untouched;
+     * but not the file itself, under another case on a disk that ignores case. Asked, then moved: what lands
      * there between the two is replaced, as between a stamp's check and its
      * upload.
      */
-    private const string RENAME_ONTO_NOTHING = 'if { [ -e "$2" ] || [ -h "$2" ]; } && ! [ "$1" -ef "$2" ]; then echo "$2 is on the server: not moved over" >&2; exit 1; fi
+    private const string RENAME_ONTO_NOTHING = 'if [ -h "$2" ] || { [ -e "$2" ] && ! [ "$1" -ef "$2" ]; }; then echo "$2 is on the server: not moved over" >&2; exit 1; fi
 '.self::RENAME;
     private const string REMOVE = 'rm -rf -- "$1"';
 
