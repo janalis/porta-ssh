@@ -126,6 +126,9 @@ if [ -d "$1" ] && [ ! -h "$2" ] && [ -d "$2" ]; then
   mv -- "$t/x" "$2" && rmdir -- "$t"; exit 1
 fi
 mv -f -- "$1" "$2"';
+    /** {@see RENAME} onto a name where nothing may be: anything there — a link to nothing too — is refused, untouched. */
+    private const string RENAME_ONTO_NOTHING = 'if [ -e "$2" ] || [ -h "$2" ]; then echo "$2 is on the server: not moved over" >&2; exit 1; fi
+'.self::RENAME;
     private const string REMOVE = 'rm -rf -- "$1"';
 
     /** How long the shared connection outlives its last use, in seconds. */
@@ -256,6 +259,12 @@ mv -f -- "$1" "$2"';
     public function rename(string $from, string $to, \Closure $done): void
     {
         $this->script(self::RENAME, [$this->spec->remotePath($from), $this->spec->remotePath($to)], stdin: null, done: self::outcome($done));
+    }
+
+    #[\Override]
+    public function renameOntoNothing(string $from, string $to, \Closure $done): void
+    {
+        $this->script(self::RENAME_ONTO_NOTHING, [$this->spec->remotePath($from), $this->spec->remotePath($to)], stdin: null, done: self::outcome($done));
     }
 
     /** `rm -rf` serves a file and a directory alike. */

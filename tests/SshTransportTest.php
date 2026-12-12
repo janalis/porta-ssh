@@ -325,6 +325,24 @@ final class SshTransportTest extends TestCase
         $this->assertSame([], \glob($this->server->path('.porta.*')), 'nothing left aside');
     }
 
+    /** Onto nothing, a move is refused over anything there — a link to nothing too — and made where nothing is. */
+    public function testAMoveOntoNothingIsRefusedOverAnythingThere(): void
+    {
+        $this->server->write('mine.txt', content: 'mine');
+        $this->server->write('theirs.txt', content: 'theirs');
+        \symlink('/nonexistent', $this->server->path('dangling'));
+
+        foreach (['theirs.txt', 'dangling'] as $there) {
+            $this->assertStringContainsString(
+                "/{$there} is on the server: not moved over",
+                (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: $there, done: $done)),
+            );
+        }
+        $this->assertSame(['theirs', 'mine'], [\file_get_contents($this->server->path('theirs.txt')), \file_get_contents($this->server->path('mine.txt'))]);
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'deep/mine.txt', done: $done)));
+        $this->assertSame('mine', \file_get_contents($this->server->path('deep/mine.txt')));
+    }
+
     public function testAFailedRenameSaysWhy(): void
     {
         $this->assertIsString($this->answer(fn (\Closure $done) => $this->transport->rename('missing', to: 'there', done: $done)));
