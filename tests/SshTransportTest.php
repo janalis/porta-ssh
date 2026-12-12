@@ -341,6 +341,21 @@ final class SshTransportTest extends TestCase
         $this->assertSame(['theirs', 'mine'], [\file_get_contents($this->server->path('theirs.txt')), \file_get_contents($this->server->path('mine.txt'))]);
         $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'deep/mine.txt', done: $done)));
         $this->assertSame('mine', \file_get_contents($this->server->path('deep/mine.txt')));
+        $this->assertNull(
+            $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('deep/mine.txt', to: 'deep/MINE.txt', done: $done)),
+            'itself, under another case: on a disk that ignores case, the same file',
+        );
+    }
+
+    /** A folder renamed only in case is moved, not set aside: on a disk that ignores case, both names are the one folder. */
+    public function testAFolderRenamedOnlyInCaseIsMoved(): void
+    {
+        $this->server->write('Docs/a.txt', content: 'a');
+
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('Docs', to: 'docs', done: $done)));
+
+        $this->assertSame(['docs'], \array_values(\array_filter((array) \scandir($this->server->dir), static fn (string $name): bool => 0 === \strcasecmp($name, 'docs'))));
+        $this->assertSame('a', \file_get_contents($this->server->path('docs/a.txt')));
     }
 
     public function testAFailedRenameSaysWhy(): void
