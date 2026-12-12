@@ -167,9 +167,13 @@ final class SshTransportTest extends TestCase
             content: "#!/bin/sh\ncase \"$*\" in *'-maxdepth 0'*) exit 0;; esac\nprintf 'f\\t5\\t1700000000.0\\tREADME.md\\0d\\t0\\t1700000000.0\\tsrc\\0'\necho \"find: './mysql-data': Permission denied\" >&2\nexit 1\n",
         );
         \chmod($bin->path('find'), permissions: 0o755);
-        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH'));
-
-        $entries = $this->answer(fn (\Closure $done): bool => $this->transport->walk('', [], $done));
+        $path = (string) \getenv('PATH');
+        \putenv('PATH='.$bin->dir.':'.$path);
+        try {
+            $entries = $this->answer(fn (\Closure $done): bool => $this->transport->walk('', [], $done));
+        } finally {
+            \putenv('PATH='.$path); // the folder goes with the test
+        }
 
         $this->assertIsArray($entries, 'not refused');
         $this->assertCount(2, $entries, 'everything it printed is kept');
@@ -348,6 +352,27 @@ final class SshTransportTest extends TestCase
         );
         \symlink('/nonexistent', $this->server->path('deep/link'));
         $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('deep/link', to: 'deep/LINK', done: $done)), 'a link renamed in case: itself too');
+    }
+
+    /** A mount that gives every file inode 0 tells no file from another: what is there is refused, untouched. */
+    public function testAMoveOntoNothingOnAMountWithNoInodesIsRefused(): void
+    {
+        $this->server->write('mine.txt', content: 'mine');
+        $this->server->write('theirs.txt', content: 'theirs');
+        $bin = new TempProject();
+        $bin->write('stat', content: "#!/bin/sh\necho 1:0\n");
+        \chmod($bin->path('stat'), permissions: 0o755);
+        $path = (string) \getenv('PATH');
+        \putenv('PATH='.$bin->dir.':'.$path);
+        try {
+            $this->assertStringContainsString(
+                '/theirs.txt is on the server: not moved over',
+                (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'theirs.txt', done: $done)),
+            );
+        } finally {
+            \putenv('PATH='.$path);
+        }
+        $this->assertSame(['theirs', 'mine'], [\file_get_contents($this->server->path('theirs.txt')), \file_get_contents($this->server->path('mine.txt'))]);
     }
 
     /** A folder renamed only in case is moved, not set aside: on a disk that ignores case, both names are the one folder. */
