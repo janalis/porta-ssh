@@ -367,6 +367,25 @@ final class SshTransportTest extends TestCase
         $this->assertSame(['theirs', 'mine'], [\file_get_contents($this->server->path('theirs.txt')), \file_get_contents($this->server->path('mine.txt'))]);
     }
 
+    /**
+     * Where both names are one entry — a disk that ignores case, the file
+     * under another spelling — it is moved: any disk made to say so by a
+     * stat giving every path one inode, so a case-sensitive one tests it too.
+     */
+    public function testAMoveOntoItsOwnEntryUnderAnotherNameIsMade(): void
+    {
+        $this->server->write('mine.txt', content: 'mine');
+        $this->server->write('theirs.txt', content: 'theirs');
+        $bin = new TempProject();
+        $bin->write('stat', content: "#!/bin/sh\necho 1:7\n");
+        \chmod($bin->path('stat'), permissions: 0o755);
+        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'theirs.txt', done: $done)));
+        $this->assertSame('mine', \file_get_contents($this->server->path('theirs.txt')));
+        $this->assertFileDoesNotExist($this->server->path('mine.txt'));
+    }
+
     /** A folder renamed only in case is moved, not set aside: on a disk that ignores case, both names are the one folder. */
     public function testAFolderRenamedOnlyInCaseIsMoved(): void
     {
