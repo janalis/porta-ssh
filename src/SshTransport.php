@@ -107,6 +107,11 @@ done';
     private const string IN_DIRECTORY = 'cd -- "$1" && shift && exec "$@"';
 
     private const string MKDIR = 'mkdir -p -- "$1"';
+
+    /** {@see MKDIR} where nothing is: anything there — a folder, a file, a link to nothing — is refused, not made into. */
+    private const string MKDIR_ONTO_NOTHING = 'mkdir -p -- "$(dirname -- "$1")" || exit
+if [ -e "$1" ] || [ -h "$1" ]; then echo "$1 is on the server: not made over" >&2; exit 1; fi
+mkdir -- "$1"';
     /**
      * A folder onto a folder that is there REPLACES it, as the rename here
      * did — reached only once the user answered "Overwrite". `mv` alone moved
@@ -265,6 +270,12 @@ if { [ -e "$2" ] || [ -h "$2" ]; } && { [ "$e" != "$(entry "$2")" ] || [ "${e##*
     public function mkdir(string $path, \Closure $done): void
     {
         $this->script(self::MKDIR, [$this->spec->remotePath($path)], stdin: null, done: self::outcome($done));
+    }
+
+    #[\Override]
+    public function mkdirOntoNothing(string $path, \Closure $done): void
+    {
+        $this->script(self::MKDIR_ONTO_NOTHING, [$this->spec->remotePath($path)], stdin: null, done: self::outcome($done));
     }
 
     #[\Override]

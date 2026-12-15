@@ -350,6 +350,24 @@ final class SshTransportTest extends TestCase
         $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('deep/link', to: 'deep/LINK', done: $done)), 'a link renamed in case: itself too');
     }
 
+    /** Onto nothing, a folder is made with those above it, and refused over anything there — someone's folder too. */
+    public function testAFolderMadeOntoNothingIsRefusedOverAnythingThere(): void
+    {
+        $this->server->write('theirs/in.txt', content: 'theirs');
+        $this->server->write('file.txt', content: 'theirs');
+        \symlink('/nonexistent', $this->server->path('dangling'));
+        foreach (['theirs', 'file.txt', 'dangling'] as $there) {
+            $this->assertStringContainsString(
+                "/{$there} is on the server: not made over",
+                (string) $this->answer(fn (\Closure $done) => $this->transport->mkdirOntoNothing($there, $done)),
+            );
+        }
+        $this->assertSame(['in.txt'], \array_values(\array_diff((array) \scandir($this->server->path('theirs')), ['.', '..'])));
+        $this->assertTrue(\is_link($this->server->path('dangling')));
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->mkdirOntoNothing('deep/new', $done)));
+        $this->assertDirectoryExists($this->server->path('deep/new'), 'the folder above made too');
+    }
+
     /** A mount that gives every file inode 0 tells no file from another: what is there is refused, untouched. */
     public function testAMoveOntoNothingOnAMountWithNoInodesIsRefused(): void
     {
