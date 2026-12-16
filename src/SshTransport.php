@@ -121,9 +121,13 @@ mkdir -- "$1"';
      * cross-disk `mv` cut short may leave the target whole and the source
      * half removed: nothing is deleted then, and the error says where the
      * folder set aside is. Not a folder renamed only in case, on a disk that
-     * ignores case: there both names are the one folder.
+     * ignores case: there both names are the one folder. Nor anything onto
+     * a folder put there since, but that folder replaced: `mv` moved a file
+     * INTO it — and a folder into one a link leads to — under a name no
+     * listing here shows.
      */
     private const string RENAME = 'mkdir -p -- "$(dirname -- "$2")" || exit
+if [ -d "$2" ] && ! [ "$1" -ef "$2" ] && { [ ! -d "$1" ] || [ -h "$2" ]; }; then echo "$2 is a folder on the server now: not moved over" >&2; exit 1; fi
 if [ -d "$1" ] && [ ! -h "$2" ] && [ -d "$2" ] && ! [ "$1" -ef "$2" ]; then
   t=$(mktemp -d "$(dirname -- "$2")/.porta.XXXXXX") || exit
   mv -- "$2" "$t/x" || { rmdir -- "$t"; exit 1; }

@@ -350,6 +350,30 @@ final class SshTransportTest extends TestCase
         $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('deep/link', to: 'deep/LINK', done: $done)), 'a link renamed in case: itself too');
     }
 
+    /** Onto a folder put there since, a file is refused — not moved into it — and a folder onto a link to one; a folder onto a folder replaces it, a case change is itself. */
+    public function testAMoveOntoAFolderPutThereIsRefusedNotMovedInto(): void
+    {
+        $this->server->write('mine.txt', content: 'mine');
+        $this->server->write('theirs/in.txt', content: 'theirs');
+        $this->server->write('lib/x.php', content: 'x');
+        \symlink($this->server->path('theirs'), $this->server->path('link'));
+
+        $this->assertStringContainsString(
+            '/theirs is a folder on the server now: not moved over',
+            (string) $this->answer(fn (\Closure $done) => $this->transport->rename('mine.txt', to: 'theirs', done: $done)),
+        );
+        $this->assertStringContainsString(
+            '/link is a folder on the server now: not moved over',
+            (string) $this->answer(fn (\Closure $done) => $this->transport->rename('lib', to: 'link', done: $done)),
+        );
+        $this->assertSame('mine', \file_get_contents($this->server->path('mine.txt')), 'left where it was');
+        $this->assertSame(['in.txt'], \array_values(\array_diff((array) \scandir($this->server->path('theirs')), ['.', '..'])), 'nothing moved into theirs');
+        $this->assertFileExists($this->server->path('lib/x.php'));
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('link', to: 'LINK', done: $done)), 'a link to a folder renamed in case: itself, where case is ignored');
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('lib', to: 'theirs', done: $done)), 'a folder over a folder: replaced, as asked');
+        $this->assertFileExists($this->server->path('theirs/x.php'));
+    }
+
     /** A removal is of the kind removed here: someone's folder where a file was, or file where a folder was, stays — a link is removed, not followed. */
     public function testARemovalOfAFileOrFolderReplacedSinceIsRefused(): void
     {
