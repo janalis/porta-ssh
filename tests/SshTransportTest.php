@@ -350,6 +350,29 @@ final class SshTransportTest extends TestCase
         $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('deep/link', to: 'deep/LINK', done: $done)), 'a link renamed in case: itself too');
     }
 
+    /** A removal is of the kind removed here: someone's folder where a file was, or file where a folder was, stays — a link is removed, not followed. */
+    public function testARemovalOfAFileOrFolderReplacedSinceIsRefused(): void
+    {
+        $this->server->write('was-file/theirs.txt', content: 'theirs');
+        $this->server->write('was-folder', content: 'theirs');
+        $this->server->write('target/kept.txt', content: 'kept');
+        \symlink($this->server->path('target'), $this->server->path('link'));
+        $this->assertStringContainsString(
+            '/was-file is a folder on the server now: not removed',
+            (string) $this->answer(fn (\Closure $done) => $this->transport->remove('was-file', isDir: false, done: $done)),
+        );
+        $this->assertStringContainsString(
+            '/was-folder is a file on the server now: not removed',
+            (string) $this->answer(fn (\Closure $done) => $this->transport->remove('was-folder', isDir: true, done: $done)),
+        );
+        $this->assertFileExists($this->server->path('was-file/theirs.txt'));
+        $this->assertFileExists($this->server->path('was-folder'));
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->remove('link', isDir: false, done: $done)));
+        $this->assertFalse(\is_link($this->server->path('link')), 'the link removed');
+        $this->assertFileExists($this->server->path('target/kept.txt'), 'not what it points at');
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->remove('gone', isDir: false, done: $done)), 'nothing there: nothing to refuse');
+    }
+
     /** Onto nothing, a folder is made with those above it, and refused over anything there — someone's folder too. */
     public function testAFolderMadeOntoNothingIsRefusedOverAnythingThere(): void
     {

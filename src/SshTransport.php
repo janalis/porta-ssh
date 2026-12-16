@@ -146,7 +146,16 @@ mv -f -- "$1" "$2"';
 e=$(entry "$1")
 if { [ -e "$2" ] || [ -h "$2" ]; } && { [ "$e" != "$(entry "$2")" ] || [ "${e##*:}" = 0 ]; }; then echo "$2 is on the server: not moved over" >&2; exit 1; fi
 '.self::RENAME;
-    private const string REMOVE = 'rm -rf -- "$1"';
+    /**
+     * A file removed only where it is not a folder now: someone's folder put
+     * there since the last listing went whole with `rm -rf`. A link is
+     * removed, never followed.
+     */
+    private const string REMOVE_FILE = 'if [ -d "$1" ] && [ ! -h "$1" ]; then echo "$1 is a folder on the server now: not removed" >&2; exit 1; fi
+rm -f -- "$1"';
+    /** A folder removed with all it holds, only where it is not a file now: someone's file put there since is not taken for it. */
+    private const string REMOVE_FOLDER = 'if [ -e "$1" ] && [ ! -d "$1" ]; then echo "$1 is a file on the server now: not removed" >&2; exit 1; fi
+rm -rf -- "$1"';
 
     /** How long the shared connection outlives its last use, in seconds. */
     private const int PERSIST = 600;
@@ -290,11 +299,11 @@ if { [ -e "$2" ] || [ -h "$2" ]; } && { [ "$e" != "$(entry "$2")" ] || [ "${e##*
         $this->script(self::RENAME_ONTO_NOTHING, [$this->spec->remotePath($from), $this->spec->remotePath($to)], stdin: null, done: self::outcome($done));
     }
 
-    /** `rm -rf` serves a file and a directory alike. */
+    /** What is there now must be of the kind removed here: a file is never taken for a folder, nor a folder for a file. */
     #[\Override]
     public function remove(string $path, bool $isDir, \Closure $done): void
     {
-        $this->script(self::REMOVE, [$this->spec->remotePath($path)], stdin: null, done: self::outcome($done));
+        $this->script([self::REMOVE_FILE, self::REMOVE_FOLDER][(int) $isDir], [$this->spec->remotePath($path)], stdin: null, done: self::outcome($done));
     }
 
     /**
