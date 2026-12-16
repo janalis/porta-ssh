@@ -153,6 +153,10 @@ if { [ -e "$2" ] || [ -h "$2" ]; } && { [ "$e" != "$(entry "$2")" ] || [ "${e##*
      */
     private const string REMOVE_FILE = 'if [ -d "$1" ] && [ ! -h "$1" ]; then echo "$1 is a folder on the server now: not removed" >&2; exit 1; fi
 rm -f -- "$1"';
+    /** {@see REMOVE_FILE} only where the file is as stamp "$2" says: someone's save since is not removed; nothing there is nothing to refuse. */
+    private const string REMOVE_UNCHANGED = self::STAT.'
+if [ ! -d "$1" ] && { [ -e "$1" ] || [ -h "$1" ]; } && [ "$(stamp "$1" 2>/dev/null)" != "$2" ]; then echo "$1 changed on the server: not removed" >&2; exit 1; fi
+'.self::REMOVE_FILE;
     /** A folder removed with all it holds, only where it is not a file now: someone's file put there since is not taken for it. */
     private const string REMOVE_FOLDER = 'if [ -e "$1" ] && [ ! -d "$1" ]; then echo "$1 is a file on the server now: not removed" >&2; exit 1; fi
 rm -rf -- "$1"';
@@ -304,6 +308,12 @@ rm -rf -- "$1"';
     public function remove(string $path, bool $isDir, \Closure $done): void
     {
         $this->script([self::REMOVE_FILE, self::REMOVE_FOLDER][(int) $isDir], [$this->spec->remotePath($path)], stdin: null, done: self::outcome($done));
+    }
+
+    #[\Override]
+    public function removeUnchanged(string $path, RemoteStamp $expected, \Closure $done): void
+    {
+        $this->script(self::REMOVE_UNCHANGED, [$this->spec->remotePath($path), $expected->size.' '.$expected->mtime], stdin: null, done: self::outcome($done));
     }
 
     /**
