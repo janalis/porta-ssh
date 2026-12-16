@@ -350,28 +350,84 @@ final class SshTransportTest extends TestCase
         $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('deep/link', to: 'deep/LINK', done: $done)), 'a link renamed in case: itself too');
     }
 
-    /** Onto a folder put there since, a file is refused — not moved into it — and a folder onto a link to one; a folder onto a folder replaces it, a case change is itself. */
-    public function testAMoveOntoAFolderPutThereIsRefusedNotMovedInto(): void
+    /** Onto a folder put there since, or a link to one, a file is refused — not moved into it; nothing moved, theirs untouched. */
+    public function testAFileMovedOntoAFolderPutThereIsRefusedNotMovedInto(): void
     {
         $this->server->write('mine.txt', content: 'mine');
         $this->server->write('theirs/in.txt', content: 'theirs');
-        $this->server->write('lib/x.php', content: 'x');
-        \symlink($this->server->path('theirs'), $this->server->path('link'));
+        \symlink($this->server->path('theirs'), $this->server->path('shared'));
 
         $this->assertStringContainsString(
             '/theirs is a folder on the server now: not moved over',
             (string) $this->answer(fn (\Closure $done) => $this->transport->rename('mine.txt', to: 'theirs', done: $done)),
         );
         $this->assertStringContainsString(
-            '/link is a folder on the server now: not moved over',
-            (string) $this->answer(fn (\Closure $done) => $this->transport->rename('lib', to: 'link', done: $done)),
+            '/shared is a folder on the server now: not moved over',
+            (string) $this->answer(fn (\Closure $done) => $this->transport->rename('mine.txt', to: 'shared', done: $done)),
         );
         $this->assertSame('mine', \file_get_contents($this->server->path('mine.txt')), 'left where it was');
-        $this->assertSame(['in.txt'], \array_values(\array_diff((array) \scandir($this->server->path('theirs')), ['.', '..'])), 'nothing moved into theirs');
-        $this->assertFileExists($this->server->path('lib/x.php'));
-        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('link', to: 'LINK', done: $done)), 'a link to a folder renamed in case: itself, where case is ignored');
-        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('lib', to: 'theirs', done: $done)), 'a folder over a folder: replaced, as asked');
-        $this->assertFileExists($this->server->path('theirs/x.php'));
+        $this->assertSame(['in.txt'], $this->namesIn('theirs'), 'nothing moved into theirs');
+    }
+
+    /** A link to a folder is shown as one: a folder, or a link to one, moved over it replaces the link — never moved into what it leads to, nor that touched. */
+    public function testAFolderOrALinkMovedOntoALinkToAFolderReplacesTheLink(): void
+    {
+        $this->server->write('lib/x.php', content: 'x');
+        $this->server->write('rel5/app.php', content: 'app');
+        $this->server->write('theirs/in.txt', content: 'theirs');
+        \symlink($this->server->path('rel5'), $this->server->path('current'));
+        \symlink($this->server->path('rel5'), $this->server->path('latest'));
+        \symlink($this->server->path('theirs'), $this->server->path('shared'));
+
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('current', to: 'latest', done: $done)));
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('lib', to: 'shared', done: $done)));
+
+        $this->assertFalse(\is_link($this->server->path('current')) || \file_exists($this->server->path('current')), 'moved');
+        $this->assertTrue(\is_link($this->server->path('latest')), 'the link moved there');
+        $this->assertSame(['app.php'], $this->namesIn('rel5'), 'not moved into what it leads to');
+        $this->assertFalse(\is_link($this->server->path('shared')), 'the link replaced by the folder');
+        $this->assertSame(['x.php'], $this->namesIn('shared'));
+        $this->assertSame(['in.txt'], $this->namesIn('theirs'), 'what the link led to untouched');
+        $this->assertSame([], \array_values(\array_filter($this->namesIn(''), static fn (string $name): bool => \str_starts_with($name, '.porta.'))), 'nothing set aside left');
+    }
+
+    /**
+     * A link to a folder renamed only in case is itself, on a disk that ignores
+     * case — moved by its own name, not into the folder: a GNU `mv` takes the
+     * new name for the folder it leads to. Under GNU `mv` where one is installed.
+     */
+    public function testALinkToAFolderRenamedInCaseIsItself(): void
+    {
+        $this->server->write('theirs/in.txt', content: 'theirs');
+        \symlink($this->server->path('theirs'), $this->server->path('link'));
+        $bin = new TempProject();
+        $gnu = \array_values(\array_filter(['/opt/homebrew/bin/gmv', '/usr/local/bin/gmv'], \is_executable(...)));
+        \array_map(static fn (string $mv): bool => \symlink($mv, $bin->path('mv')), \array_slice($gnu, offset: 0, length: 1));
+        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('link', to: 'LINK', done: $done)));
+        $this->assertTrue(\is_link($this->server->path('LINK')), 'still a link');
+        $this->assertSame(['in.txt'], $this->namesIn('theirs'), 'not moved into what it leads to');
+    }
+
+    /** On a mount that gives every entry inode 0, two folders are not taken for one: replaced as asked, not moved into it. */
+    public function testAFolderMovedOntoAnotherOnAMountWithNoInodesReplacesIt(): void
+    {
+        $this->server->write('lib/x.php', content: 'x');
+        $this->server->write('theirs/in.txt', content: 'theirs');
+        $bin = new TempProject();
+        $bin->write('stat', content: "#!/bin/sh\necho 1:0\n");
+        \chmod($bin->path('stat'), permissions: 0o755);
+        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('lib', to: 'theirs', done: $done)));
+        $this->assertSame(['x.php'], $this->namesIn('theirs'));
+    }
+
+    /** @return list<string> */
+    private function namesIn(string $relative): array
+    {
+        return \array_values(\array_diff((array) \scandir('' === $relative ? $this->server->dir : $this->server->path($relative)), ['.', '..']));
     }
 
     /** A removal is of the kind removed here: someone's folder where a file was, or file where a folder was, stays — a link is removed, not followed. */

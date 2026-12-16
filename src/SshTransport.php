@@ -112,6 +112,8 @@ done';
     private const string MKDIR_ONTO_NOTHING = 'mkdir -p -- "$(dirname -- "$1")" || exit
 if [ -e "$1" ] || [ -h "$1" ]; then echo "$1 is on the server: not made over" >&2; exit 1; fi
 mkdir -- "$1"';
+    /** The device and inode of entry "$1" itself, a link's not followed: empty when there is none. */
+    private const string ENTRY = 'entry() { stat -c %d:%i -- "$1" 2>/dev/null || stat -f %d:%i -- "$1" 2>/dev/null; }';
     /**
      * A folder onto a folder that is there REPLACES it, as the rename here
      * did — reached only once the user answered "Overwrite". `mv` alone moved
@@ -120,21 +122,33 @@ mkdir -- "$1"';
      * TEMPORARY}), removed once the move is made, put back if it is not. A
      * cross-disk `mv` cut short may leave the target whole and the source
      * half removed: nothing is deleted then, and the error says where the
-     * folder set aside is. Not a folder renamed only in case, on a disk that
-     * ignores case: there both names are the one folder. Nor anything onto
-     * a folder put there since, but that folder replaced: `mv` moved a file
-     * INTO it — and a folder into one a link leads to — under a name no
-     * listing here shows.
+     * folder set aside is. A link to a folder, which every listing shows as
+     * one, is replaced the same — the link set aside, never what it leads to.
+     *
+     * Anything else onto a folder, or onto a link to one, is refused: put
+     * there since it was listed, `mv` moved it INTO it, under a name no
+     * listing here shows. But not an entry renamed only in case, on a disk
+     * that ignores case, told by its own device and inode, a link's not
+     * followed: moved through a name no listing shows, as a GNU `mv` takes a
+     * link to a folder at the new name for the folder to move into.
      */
     private const string RENAME = 'mkdir -p -- "$(dirname -- "$2")" || exit
-if [ -d "$2" ] && ! [ "$1" -ef "$2" ] && { [ ! -d "$1" ] || [ -h "$2" ]; }; then echo "$2 is a folder on the server now: not moved over" >&2; exit 1; fi
-if [ -d "$1" ] && [ ! -h "$2" ] && [ -d "$2" ] && ! [ "$1" -ef "$2" ]; then
+'.self::ENTRY.'
+e=$(entry "$1")
+if [ "${e##*:}" != 0 ] && [ "$e" = "$(entry "$2")" ]; then
+  t=$(mktemp -d "$(dirname -- "$2")/.porta.XXXXXX") || exit
+  mv -- "$1" "$t/x" || { rmdir -- "$t"; exit 1; }
+  if mv -- "$t/x" "$2"; then rmdir -- "$t"; exit 0; fi
+  mv -- "$t/x" "$1" && rmdir -- "$t"; exit 1
+fi
+if [ -d "$1" ] && [ -d "$2" ]; then
   t=$(mktemp -d "$(dirname -- "$2")/.porta.XXXXXX") || exit
   mv -- "$2" "$t/x" || { rmdir -- "$t"; exit 1; }
   if mv -- "$1" "$2"; then rm -rf -- "$t"; exit 0; fi
   if [ -e "$2" ] || [ -h "$2" ]; then echo "$2 is partly moved; what was there is at $t/x" >&2; exit 1; fi
   mv -- "$t/x" "$2" && rmdir -- "$t"; exit 1
 fi
+if [ -d "$2" ]; then echo "$2 is a folder on the server now: not moved over" >&2; exit 1; fi
 mv -f -- "$1" "$2"';
     /**
      * {@see RENAME} onto a name where nothing may be: anything there — a link
@@ -146,7 +160,7 @@ mv -f -- "$1" "$2"';
      * there between the two is replaced, as between a stamp's check and its
      * upload.
      */
-    private const string RENAME_ONTO_NOTHING = 'entry() { stat -c %d:%i -- "$1" 2>/dev/null || stat -f %d:%i -- "$1" 2>/dev/null; }
+    private const string RENAME_ONTO_NOTHING = self::ENTRY.'
 e=$(entry "$1")
 if { [ -e "$2" ] || [ -h "$2" ]; } && { [ "$e" != "$(entry "$2")" ] || [ "${e##*:}" = 0 ]; }; then echo "$2 is on the server: not moved over" >&2; exit 1; fi
 '.self::RENAME;
