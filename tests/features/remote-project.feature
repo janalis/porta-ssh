@@ -50,3 +50,31 @@ Feature: A project on a server, over ssh
     Then I should see "⇅ 127.0.0.1 ⌁"
     And a toast should say "no-such-ssh: command not found"
     And I should not see "README.md"
+
+  @setting:ssh.binary @command:ide_take_server_copy
+  Scenario: A save refused over the server's change is dropped for the server's copy
+    Given Porta's global configuration:
+      """
+      {"plugins": {"ssh": {"binary": "%ssh-client%"}}}
+      """
+    And I start the app
+    When I use the action "ide_open_remote_project"
+    And I type the address "ssh://ada@127.0.0.1:%port%%root%"
+    And I press "Enter"
+    And Porta reopens on the project it was asked for
+    Then I should see "README.md"
+    When I find the action "Go to File"
+    And I press "Enter"
+    And I type "README"
+    And I press "Enter"
+    Then the editor should contain "# served"
+    Given a file "server/README.md" containing "# changed on the server meanwhile"
+    When I type "X"
+    And I press "Ctrl+S"
+    Then I should eventually see "README.md changed on the server"
+    When I use the action "ide_take_server_copy"
+    Then I should eventually see "Your copy of README.md is dropped"
+    And the editor should contain "X# served"
+    When I use the action "ide_take_server_copy"
+    Then the editor should contain "# changed on the server meanwhile"
+    And the file "server/README.md" should contain "# changed on the server meanwhile"

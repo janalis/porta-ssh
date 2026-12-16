@@ -40,7 +40,8 @@ The project is kept in `~/.porta/remote/`, as a cache:
   any file changed on disk, and warns first if you have unsaved edits.
 
 Saves are refused when the file changed on the server since you fetched it.
-The toast says so, and saving again overwrites. Quitting while changes are
+The toast says so: saving again overwrites, and **Take the Server's Copy**
+(from the command palette, pressed twice) drops yours for theirs. Quitting while changes are
 still on their way to the server asks twice, like quitting with unsaved edits.
 
 The status bar shows the server: `⇅ example.org`. It also shows `⇡2` while
