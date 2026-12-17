@@ -424,6 +424,54 @@ final class SshTransportTest extends TestCase
         $this->assertSame(['x.php'], $this->namesIn('theirs'));
     }
 
+    /** A link onto the folder it leads to is refused — the replace would delete that folder — and nothing is set aside. */
+    public function testALinkMovedOntoTheFolderItLeadsToIsRefused(): void
+    {
+        $this->server->write('rel5/app.php', content: 'app');
+        \symlink($this->server->path('rel5'), $this->server->path('current'));
+
+        $this->assertStringContainsString('/rel5 is not told from', (string) $this->answer(fn (\Closure $done) => $this->transport->rename('current', to: 'rel5', done: $done)));
+        $this->assertSame(['app.php'], $this->namesIn('rel5'));
+        $this->assertTrue(\is_link($this->server->path('current')));
+        $this->assertSame([], \array_values(\array_filter($this->namesIn(''), static fn (string $name): bool => \str_starts_with($name, '.porta.'))));
+    }
+
+    /** A server whose stat says nothing tells no entry from another: a file is not moved into a folder, nor onto anything there. */
+    public function testWithNoStatNothingIsTakenForTheSameEntry(): void
+    {
+        $this->server->write('mine.txt', content: 'mine');
+        $this->server->write('theirs/in.txt', content: 'theirs');
+        $this->server->write('other.txt', content: 'other');
+        $bin = new TempProject();
+        $bin->write('stat', content: "#!/bin/sh\nexit 1\n");
+        \chmod($bin->path('stat'), permissions: 0o755);
+        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+
+        $this->assertStringContainsString('/theirs is a folder on the server now', (string) $this->answer(fn (\Closure $done) => $this->transport->rename('mine.txt', to: 'theirs', done: $done)));
+        $this->assertStringContainsString(
+            '/other.txt is on the server: not moved over',
+            (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'other.txt', done: $done)),
+        );
+        $this->assertSame(['in.txt'], $this->namesIn('theirs'));
+        $this->assertSame(['mine', 'other'], [\file_get_contents($this->server->path('mine.txt')), \file_get_contents($this->server->path('other.txt'))]);
+        $this->server->write('lib/x.php', content: 'x');
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('lib', to: 'theirs', done: $done)));
+        $this->assertSame(['x.php'], $this->namesIn('theirs'), 'a folder over a folder replaced as asked, not moved into it');
+    }
+
+    /** Two names of one file, hard linked, are not one renamed in case: moved as any file is, nothing set aside left. */
+    public function testAHardLinkMovedOntoItsOtherNameLeavesNothingSetAside(): void
+    {
+        $this->server->write('a.txt', content: 'one');
+        \link($this->server->path('a.txt'), $this->server->path('b.txt'));
+
+        $this->transport->rename('a.txt', to: 'b.txt', done: static fn (): null => null);
+        $this->answer(fn (\Closure $done) => $this->transport->list('', $done));
+
+        $this->assertSame([], \array_values(\array_filter($this->namesIn(''), static fn (string $name): bool => \str_starts_with($name, '.porta.'))));
+        $this->assertSame('one', \file_get_contents($this->server->path('b.txt')));
+    }
+
     /** @return list<string> */
     private function namesIn(string $relative): array
     {
