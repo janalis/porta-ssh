@@ -28,6 +28,8 @@ final class SshTransportTest extends TestCase
     private const string FAKE_SSH = __DIR__.'/fixtures/fake-ssh';
 
     private TempProject $server;
+    /** Held for the test's length: dropped, a TempProject deletes its tree — and the commands put on PATH with it. */
+    private ?TempProject $bin = null;
     private SshTransport $transport;
 
     protected function setUp(): void
@@ -415,10 +417,7 @@ final class SshTransportTest extends TestCase
     {
         $this->server->write('lib/x.php', content: 'x');
         $this->server->write('theirs/in.txt', content: 'theirs');
-        $bin = new TempProject();
-        $bin->write('stat', content: "#!/bin/sh\necho 1:0\n");
-        \chmod($bin->path('stat'), permissions: 0o755);
-        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+        $this->stat("#!/bin/sh\necho 1:0\n");
 
         $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('lib', to: 'theirs', done: $done)));
         $this->assertSame(['x.php'], $this->namesIn('theirs'));
@@ -446,10 +445,7 @@ final class SshTransportTest extends TestCase
         $this->server->write('mine.txt', content: 'mine');
         $this->server->write('theirs/in.txt', content: 'theirs');
         $this->server->write('other.txt', content: 'other');
-        $bin = new TempProject();
-        $bin->write('stat', content: "#!/bin/sh\nexit 1\n");
-        \chmod($bin->path('stat'), permissions: 0o755);
-        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+        $this->stat("#!/bin/sh\nexit 1\n");
 
         $this->assertStringContainsString('/theirs is a folder on the server now', (string) $this->answer(fn (\Closure $done) => $this->transport->rename('mine.txt', to: 'theirs', done: $done)));
         $this->assertStringContainsString(
@@ -495,10 +491,7 @@ final class SshTransportTest extends TestCase
     {
         $this->server->write('theirs/in.txt', content: 'theirs');
         \symlink($this->server->path('theirs'), $this->server->path('link'));
-        $bin = new TempProject();
-        $bin->write('stat', content: "#!/bin/sh\necho 1:0\n");
-        \chmod($bin->path('stat'), permissions: 0o755);
-        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+        $this->stat("#!/bin/sh\necho 1:0\n");
 
         $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('link', to: 'LINK', done: $done)));
         $this->assertTrue(\is_link($this->server->path('LINK')));
@@ -582,6 +575,15 @@ final class SshTransportTest extends TestCase
         return $this->answer($call);
     }
 
+    /** A `stat` on the server's PATH that runs $script instead — put back after the test: PreservesPath. */
+    private function stat(string $script): void
+    {
+        $this->bin = new TempProject();
+        $this->bin->write('stat', content: $script);
+        \chmod($this->bin->path('stat'), permissions: 0o755);
+        \putenv('PATH='.$this->bin->dir.':'.(string) \getenv('PATH'));
+    }
+
     /** @return list<string> */
     private function namesIn(string $relative): array
     {
@@ -634,10 +636,7 @@ final class SshTransportTest extends TestCase
     {
         $this->server->write('mine.txt', content: 'mine');
         $this->server->write('theirs.txt', content: 'theirs');
-        $bin = new TempProject();
-        $bin->write('stat', content: "#!/bin/sh\necho 1:0\n");
-        \chmod($bin->path('stat'), permissions: 0o755);
-        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+        $this->stat("#!/bin/sh\necho 1:0\n");
 
         $this->assertStringContainsString(
             '/theirs.txt is on the server: not moved over',
@@ -646,23 +645,63 @@ final class SshTransportTest extends TestCase
         $this->assertSame(['theirs', 'mine'], [\file_get_contents($this->server->path('theirs.txt')), \file_get_contents($this->server->path('mine.txt'))]);
     }
 
-    /**
-     * Where both names are one entry — a disk that ignores case, the file
-     * under another spelling — it is moved: any disk made to say so by a
-     * stat giving every path one inode, so a case-sensitive one tests it too.
-     */
-    public function testAMoveOntoItsOwnEntryUnderAnotherNameIsMade(): void
+    /** A stat that says two files are one entry is not believed: what is there is someone's, refused. */
+    public function testAMoveOntoAnotherFileIsRefusedWhateverStatSays(): void
     {
         $this->server->write('mine.txt', content: 'mine');
         $this->server->write('theirs.txt', content: 'theirs');
-        $bin = new TempProject();
-        $bin->write('stat', content: "#!/bin/sh\necho 1:7\n");
-        \chmod($bin->path('stat'), permissions: 0o755);
-        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+        $this->stat("#!/bin/sh\necho 1:7\n");
 
-        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'theirs.txt', done: $done)));
-        $this->assertSame('mine', \file_get_contents($this->server->path('theirs.txt')));
-        $this->assertFileDoesNotExist($this->server->path('mine.txt'));
+        $this->assertStringContainsString(
+            '/theirs.txt is on the server: not moved over',
+            (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'theirs.txt', done: $done)),
+        );
+        $this->assertSame(['theirs', 'mine'], [\file_get_contents($this->server->path('theirs.txt')), \file_get_contents($this->server->path('mine.txt'))]);
+    }
+
+    /** With no stat to say anything, a folder and a link renamed only in case onto nothing are still renamed — where case is ignored. */
+    public function testWithNoStatARenameInCaseOntoNothingIsMade(): void
+    {
+        $this->server->write('lib/x.php', content: 'x');
+        \symlink($this->server->path('lib'), $this->server->path('link'));
+        $this->stat("#!/bin/sh\nexit 1\n");
+
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('lib', to: 'Lib', done: $done)));
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('link', to: 'LINK', done: $done)));
+        $this->assertSame(['x.php'], $this->namesIn('Lib'));
+        $this->assertTrue(\is_link($this->server->path('LINK')));
+        $this->assertSame([], \array_values(\array_filter($this->namesIn(''), static fn (string $name): bool => \str_starts_with($name, '.porta.'))));
+    }
+
+    /** A link to nothing, or the same file through a link above it, is not the entry at the new name renamed in case: refused, nothing moved. */
+    public function testAMoveOntoNothingIsNotTakenForACaseChangeOfAnotherEntry(): void
+    {
+        $this->server->write('theirs.txt', content: 'theirs');
+        $this->server->write('a/x.txt', content: 'x');
+        \symlink('/nonexistent', $this->server->path('ghost'));
+        \symlink($this->server->path('a'), $this->server->path('b'));
+
+        $this->assertStringContainsString('/theirs.txt is on the server', (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('ghost', to: 'theirs.txt', done: $done)));
+        $this->assertStringContainsString('/b/x.txt is on the server', (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('a/x.txt', to: 'b/x.txt', done: $done)));
+        $this->assertSame('theirs', \file_get_contents($this->server->path('theirs.txt')));
+        $this->assertTrue(\is_link($this->server->path('ghost')));
+        $this->assertSame(['x.txt'], $this->namesIn('a'));
+    }
+
+    /** One gone meanwhile, while what is at the new name was set aside, is no rename made: put back, and said. */
+    public function testAMoveOntoNothingOfOneGoneMeanwhileIsNotSaidMade(): void
+    {
+        $this->server->write('lib/x.php', content: 'x');
+        $this->server->write('LIB2/in.txt', content: 'theirs');
+        $this->server->write('other.txt', content: 'other');
+
+        $answer = (string) $this->racing(
+            fn (\Closure $done) => $this->transport->renameOntoNothing('other.txt', to: 'LIB2', done: $done),
+            afterSetAside: 'rm -f '.\escapeshellarg($this->server->path('other.txt')),
+        );
+
+        $this->assertStringContainsString('/other.txt is gone: not moved over', $answer);
+        $this->assertSame(['in.txt'], $this->namesIn('LIB2'));
     }
 
     /** A folder renamed only in case is moved, not set aside: on a disk that ignores case, both names are the one folder. */

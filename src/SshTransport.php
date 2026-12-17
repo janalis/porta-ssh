@@ -112,8 +112,18 @@ done';
     private const string MKDIR_ONTO_NOTHING = 'mkdir -p -- "$(dirname -- "$1")" || exit
 if [ -e "$1" ] || [ -h "$1" ]; then echo "$1 is on the server: not made over" >&2; exit 1; fi
 mkdir -- "$1"';
-    /** The device and inode of entry "$1" itself, a link's not followed: empty when there is none. */
-    private const string ENTRY = 'entry() { stat -c %d:%i -- "$1" 2>/dev/null || stat -f %d:%i -- "$1" 2>/dev/null; }';
+    /**
+     * `aside` moves entry "$1" into a folder no listing shows ({@see
+     * TEMPORARY}), `$t`; `back` puts it at "$1" again — over nothing only:
+     * what was made there meanwhile is not moved into nor over, and the error
+     * says where what was set aside is, as it does when it cannot be put back.
+     */
+    private const string SET_ASIDE = 'aside() { t=$(mktemp -d "$(dirname -- "$1")/.porta.XXXXXX") || exit; mv -- "$1" "$t/x" || { rmdir -- "$t"; exit 1; }; }
+back() {
+  if [ -e "$1" ] || [ -h "$1" ]; then echo "$1 was made meanwhile; what was there is at $t/x" >&2; exit 1; fi
+  mv -- "$t/x" "$1" || { echo "what was at $1 is at $t/x" >&2; exit 1; }
+  rmdir -- "$t"
+}';
     /**
      * A folder onto a folder that is there REPLACES it, as the rename here
      * did — reached only once the user answered "Overwrite". `mv` alone moved
@@ -140,14 +150,12 @@ mkdir -- "$1"';
      * under a name no listing here shows.
      */
     private const string RENAME = 'mkdir -p -- "$(dirname -- "$2")" || exit
+'.self::SET_ASIDE.'
 if [ -d "$1" ] && [ -d "$2" ]; then
-  t=$(mktemp -d "$(dirname -- "$2")/.porta.XXXXXX") || exit
-  mv -- "$2" "$t/x" || { rmdir -- "$t"; exit 1; }
+  aside "$2"
   if [ ! -e "$1" ]; then
-    if [ -e "$2" ] || [ -h "$2" ]; then echo "$2 was made meanwhile; what was there is at $t/x" >&2; exit 1; fi
     d=0; [ -h "$1" ] && d=1
-    mv -- "$t/x" "$2" || { echo "what was at $2 is at $t/x" >&2; exit 1; }
-    rmdir -- "$t"
+    back "$2"
     if [ "$d" = 1 ]; then echo "$2 holds what $1 leads to: not moved over" >&2; exit 1; fi
     if [ "$(dirname -- "$1")" = "$(dirname -- "$2")" ] && [ -e "$1" ]; then exit 0; fi
     echo "$2 is $1 under another path, or $1 is gone: not moved over" >&2; exit 1
@@ -161,16 +169,22 @@ mv -f -- "$1" "$2"';
     /**
      * {@see RENAME} onto a name where nothing may be: anything there — a link
      * to nothing too, a link to the file itself too — is refused, untouched;
-     * but not the file itself, under another case on a disk that ignores case:
-     * the same entry, told by its own device and inode, a link's not
-     * followed. An inode of 0, which some mounts give every file, tells
-     * nothing: refused. Asked, then moved: what lands
-     * there between the two is replaced, as between a stamp's check and its
-     * upload.
+     * but not the entry itself, renamed only in case on a disk that ignores
+     * case. Told without stat, which may say nothing or give every entry one
+     * inode: what is there is set aside, and the old name gone with it, in
+     * the same folder, was that entry — put back under the new name, the
+     * rename made, if the old name finds it again; else put back, refused.
+     * Asked, then moved: what lands there between the two is replaced, as
+     * between a stamp's check and its upload.
      */
-    private const string RENAME_ONTO_NOTHING = self::ENTRY.'
-e=$(entry "$1")
-if { [ -e "$2" ] || [ -h "$2" ]; } && { [ -z "$e" ] || [ "$e" != "$(entry "$2")" ] || [ "${e##*:}" = 0 ]; }; then echo "$2 is on the server: not moved over" >&2; exit 1; fi
+    private const string RENAME_ONTO_NOTHING = self::SET_ASIDE.'
+if [ -e "$2" ] || [ -h "$2" ]; then
+  aside "$2"
+  if [ -e "$1" ] || [ -h "$1" ] || [ "$(dirname -- "$1")" != "$(dirname -- "$2")" ]; then back "$2"; echo "$2 is on the server: not moved over" >&2; exit 1; fi
+  back "$2"
+  if [ -e "$1" ] || [ -h "$1" ]; then exit 0; fi
+  echo "$1 is gone: not moved over" >&2; exit 1
+fi
 '.self::RENAME;
     /**
      * A file removed only where it is not a folder now: someone's folder put
