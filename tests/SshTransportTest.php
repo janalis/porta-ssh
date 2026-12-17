@@ -645,20 +645,6 @@ final class SshTransportTest extends TestCase
         $this->assertSame(['theirs', 'mine'], [\file_get_contents($this->server->path('theirs.txt')), \file_get_contents($this->server->path('mine.txt'))]);
     }
 
-    /** A stat that says two files are one entry is not believed: what is there is someone's, refused. */
-    public function testAMoveOntoAnotherFileIsRefusedWhateverStatSays(): void
-    {
-        $this->server->write('mine.txt', content: 'mine');
-        $this->server->write('theirs.txt', content: 'theirs');
-        $this->stat("#!/bin/sh\necho 1:7\n");
-
-        $this->assertStringContainsString(
-            '/theirs.txt is on the server: not moved over',
-            (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'theirs.txt', done: $done)),
-        );
-        $this->assertSame(['theirs', 'mine'], [\file_get_contents($this->server->path('theirs.txt')), \file_get_contents($this->server->path('mine.txt'))]);
-    }
-
     /** With no stat to say anything, a folder and a link renamed only in case onto nothing are still renamed — where case is ignored. */
     public function testWithNoStatARenameInCaseOntoNothingIsMade(): void
     {
@@ -688,20 +674,70 @@ final class SshTransportTest extends TestCase
         $this->assertSame(['x.txt'], $this->namesIn('a'));
     }
 
-    /** One gone meanwhile, while what is at the new name was set aside, is no rename made: put back, and said. */
+    /** A rename refused onto what is there leaves it untouched — not set aside for a moment, as no rename in case could be it. */
+    public function testAMoveOntoNothingRefusedTouchesNothingThere(): void
+    {
+        $this->server->write('mine.txt', content: 'mine');
+        $this->server->write('config.php', content: 'theirs');
+        $this->server->write('sub/mine.txt', content: 'theirs');
+
+        foreach (['config.php', 'sub/mine.txt'] as $there) {
+            $this->assertStringContainsString(
+                '/'.$there.' is on the server: not moved over',
+                (string) $this->racing(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: $there, done: $done), afterSetAside: 'true', failing: 1),
+            );
+        }
+        $this->stat("#!/bin/sh\nexit 1\n");
+        $this->assertStringContainsString(
+            '/config.php is on the server: not moved over',
+            (string) $this->racing(fn (\Closure $done) => $this->transport->renameOntoNothing('mine.txt', to: 'config.php', done: $done), afterSetAside: 'true', failing: 1),
+            'nor where stat says nothing',
+        );
+    }
+
+    /** A folder one may not write in is renamed in case all the same: set aside in its own folder, not moved into another. */
+    public function testAReadOnlyFolderIsRenamedInCase(): void
+    {
+        $this->server->write('Docs/a.txt', content: 'a');
+        \chmod($this->server->path('Docs'), permissions: 0o555);
+        try {
+            $answer = $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('Docs', to: 'docs', done: $done));
+        } finally {
+            \chmod($this->server->path('docs'), permissions: 0o755);
+        }
+
+        $this->assertNull($answer);
+        $this->assertSame(['a.txt'], $this->namesIn('docs'));
+    }
+
+    /**
+     * Where stat says nothing, a name in another case holding another entry
+     * is put back and refused; and one gone meanwhile — while what is at its
+     * name in another case was set aside — is no rename made: put back, and
+     * said. Only a disk that tells case apart holds both names.
+     */
     public function testAMoveOntoNothingOfOneGoneMeanwhileIsNotSaidMade(): void
     {
         $this->server->write('lib/x.php', content: 'x');
-        $this->server->write('LIB2/in.txt', content: 'theirs');
-        $this->server->write('other.txt', content: 'other');
+        $this->server->write('LIB/in.txt', content: 'theirs');
+        if (!\is_file($this->server->path('lib/x.php')) || \is_file($this->server->path('LIB/x.php'))) {
+            $this->markTestSkipped('a disk that ignores case holds one of lib and LIB');
+        }
+        $this->stat("#!/bin/sh\nexit 1\n");
+        $this->assertStringContainsString(
+            '/LIB is on the server: not moved over',
+            (string) $this->answer(fn (\Closure $done) => $this->transport->renameOntoNothing('lib', to: 'LIB', done: $done)),
+            'both there: another entry, put back',
+        );
+        $this->assertSame(['in.txt'], $this->namesIn('LIB'));
 
         $answer = (string) $this->racing(
-            fn (\Closure $done) => $this->transport->renameOntoNothing('other.txt', to: 'LIB2', done: $done),
-            afterSetAside: 'rm -f '.\escapeshellarg($this->server->path('other.txt')),
+            fn (\Closure $done) => $this->transport->renameOntoNothing('lib', to: 'LIB', done: $done),
+            afterSetAside: 'rm -rf '.\escapeshellarg($this->server->path('lib')),
         );
 
-        $this->assertStringContainsString('/other.txt is gone: not moved over', $answer);
-        $this->assertSame(['in.txt'], $this->namesIn('LIB2'));
+        $this->assertStringContainsString('/lib is gone: not moved over', $answer);
+        $this->assertSame(['in.txt'], $this->namesIn('LIB'));
     }
 
     /** A folder renamed only in case is moved, not set aside: on a disk that ignores case, both names are the one folder. */

@@ -112,17 +112,20 @@ done';
     private const string MKDIR_ONTO_NOTHING = 'mkdir -p -- "$(dirname -- "$1")" || exit
 if [ -e "$1" ] || [ -h "$1" ]; then echo "$1 is on the server: not made over" >&2; exit 1; fi
 mkdir -- "$1"';
+    /** The device and inode of entry "$1" itself, a link's not followed: empty where stat says nothing. */
+    private const string ENTRY = 'entry() { stat -c %d:%i -- "$1" 2>/dev/null || stat -f %d:%i -- "$1" 2>/dev/null; }';
     /**
-     * `aside` moves entry "$1" into a folder no listing shows ({@see
-     * TEMPORARY}), `$t`; `back` puts it at "$1" again — over nothing only:
-     * what was made there meanwhile is not moved into nor over, and the error
-     * says where what was set aside is, as it does when it cannot be put back.
+     * `aside` renames entry "$1" to a name no listing shows ({@see
+     * TEMPORARY}), `$t`, in the same folder — a folder moved to another
+     * needs leave to write in it too; `back` puts it at "$1" again — over
+     * nothing only: what was made there meanwhile is not moved into nor
+     * over, and the error says where what was set aside is, as it does when
+     * it cannot be put back.
      */
-    private const string SET_ASIDE = 'aside() { t=$(mktemp -d "$(dirname -- "$1")/.porta.XXXXXX") || exit; mv -- "$1" "$t/x" || { rmdir -- "$t"; exit 1; }; }
+    private const string SET_ASIDE = 'aside() { t=$(mktemp -u "$(dirname -- "$1")/.porta.XXXXXX") || exit; mv -- "$1" "$t" || exit 1; }
 back() {
-  if [ -e "$1" ] || [ -h "$1" ]; then echo "$1 was made meanwhile; what was there is at $t/x" >&2; exit 1; fi
-  mv -- "$t/x" "$1" || { echo "what was at $1 is at $t/x" >&2; exit 1; }
-  rmdir -- "$t"
+  if [ -e "$1" ] || [ -h "$1" ]; then echo "$1 was made meanwhile; what was there is at $t" >&2; exit 1; fi
+  mv -- "$t" "$1" || { echo "what was at $1 is at $t" >&2; exit 1; }
 }';
     /**
      * A folder onto a folder that is there REPLACES it, as the rename here
@@ -161,8 +164,8 @@ if [ -d "$1" ] && [ -d "$2" ]; then
     echo "$2 is $1 under another path, or $1 is gone: not moved over" >&2; exit 1
   fi
   if mv -- "$1" "$2"; then rm -rf -- "$t"; exit 0; fi
-  if [ -e "$2" ] || [ -h "$2" ]; then echo "$2 is partly moved; what was there is at $t/x" >&2; exit 1; fi
-  mv -- "$t/x" "$2" && rmdir -- "$t"; exit 1
+  if [ -e "$2" ] || [ -h "$2" ]; then echo "$2 is partly moved; what was there is at $t" >&2; exit 1; fi
+  mv -- "$t" "$2"; exit 1
 fi
 if [ -d "$2" ]; then echo "$2 is a folder on the server now: not moved over" >&2; exit 1; fi
 mv -f -- "$1" "$2"';
@@ -170,20 +173,31 @@ mv -f -- "$1" "$2"';
      * {@see RENAME} onto a name where nothing may be: anything there — a link
      * to nothing too, a link to the file itself too — is refused, untouched;
      * but not the entry itself, renamed only in case on a disk that ignores
-     * case. Told without stat, which may say nothing or give every entry one
-     * inode: what is there is set aside, and the old name gone with it, in
-     * the same folder, was that entry — put back under the new name, the
-     * rename made, if the old name finds it again; else put back, refused.
-     * Asked, then moved: what lands there between the two is replaced, as
-     * between a stamp's check and its upload.
+     * case: in the same folder, told by its own device and inode, a link's
+     * not followed. Where stat tells nothing — says nothing, or gives every
+     * entry one inode — a name that differs from it only in ASCII case is
+     * set aside, and was that entry if the old name went with it: put back
+     * under the new name, the rename made if the old name finds it again;
+     * else put back, refused. Anything else is refused, untouched. Asked,
+     * then moved: what lands there between the two is replaced, as between
+     * a stamp's check and its upload.
      */
-    private const string RENAME_ONTO_NOTHING = self::SET_ASIDE.'
+    private const string RENAME_ONTO_NOTHING = self::ENTRY.'
+'.self::SET_ASIDE.'
 if [ -e "$2" ] || [ -h "$2" ]; then
-  aside "$2"
-  if [ -e "$1" ] || [ -h "$1" ] || [ "$(dirname -- "$1")" != "$(dirname -- "$2")" ]; then back "$2"; echo "$2 is on the server: not moved over" >&2; exit 1; fi
-  back "$2"
-  if [ -e "$1" ] || [ -h "$1" ]; then exit 0; fi
-  echo "$1 is gone: not moved over" >&2; exit 1
+  e=$(entry "$1")
+  if [ "$(dirname -- "$1")" != "$(dirname -- "$2")" ]; then echo "$2 is on the server: not moved over" >&2; exit 1; fi
+  if [ -n "$e" ] && [ "${e##*:}" != 0 ]; then
+    if [ "$e" != "$(entry "$2")" ]; then echo "$2 is on the server: not moved over" >&2; exit 1; fi
+  else
+    lower() { basename -- "$1" | tr "[:upper:]" "[:lower:]"; }
+    if [ "$(lower "$1")" != "$(lower "$2")" ]; then echo "$2 is on the server: not moved over" >&2; exit 1; fi
+    aside "$2"
+    if [ -e "$1" ] || [ -h "$1" ]; then back "$2"; echo "$2 is on the server: not moved over" >&2; exit 1; fi
+    back "$2"
+    if [ -e "$1" ] || [ -h "$1" ]; then exit 0; fi
+    echo "$1 is gone: not moved over" >&2; exit 1
+  fi
 fi
 '.self::RENAME;
     /**
