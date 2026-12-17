@@ -424,15 +424,19 @@ final class SshTransportTest extends TestCase
         $this->assertSame(['x.php'], $this->namesIn('theirs'));
     }
 
-    /** A link onto the folder it leads to is refused — the replace would delete that folder — and nothing is set aside. */
+    /** A link onto the folder it leads to, or one holding it, is refused — the replace would delete what it leads to — and nothing is set aside. */
     public function testALinkMovedOntoTheFolderItLeadsToIsRefused(): void
     {
         $this->server->write('rel5/app.php', content: 'app');
         \symlink($this->server->path('rel5'), $this->server->path('current'));
 
-        $this->assertStringContainsString('/rel5 is not told from', (string) $this->answer(fn (\Closure $done) => $this->transport->rename('current', to: 'rel5', done: $done)));
+        $this->assertStringContainsString('/rel5 holds what', (string) $this->answer(fn (\Closure $done) => $this->transport->rename('current', to: 'rel5', done: $done)));
         $this->assertSame(['app.php'], $this->namesIn('rel5'));
         $this->assertTrue(\is_link($this->server->path('current')));
+        $this->server->write('rel/sub/in.php', content: 'in');
+        \symlink($this->server->path('rel/sub'), $this->server->path('cur'));
+        $this->assertStringContainsString('/rel holds what', (string) $this->answer(fn (\Closure $done) => $this->transport->rename('cur', to: 'rel', done: $done)), 'nor onto one that holds it');
+        $this->assertSame(['in.php'], $this->namesIn('rel/sub'));
         $this->assertSame([], \array_values(\array_filter($this->namesIn(''), static fn (string $name): bool => \str_starts_with($name, '.porta.'))));
     }
 
@@ -470,6 +474,35 @@ final class SshTransportTest extends TestCase
 
         $this->assertSame([], \array_values(\array_filter($this->namesIn(''), static fn (string $name): bool => \str_starts_with($name, '.porta.'))));
         $this->assertSame('one', \file_get_contents($this->server->path('b.txt')));
+    }
+
+    /** One folder reached by two paths, through a link above it, is not moved onto itself: put back as it was, and refused. */
+    public function testAFolderMovedOntoItselfThroughALinkAboveIsRefused(): void
+    {
+        $this->server->write('a/dir/x.php', content: 'x');
+        \symlink($this->server->path('a'), $this->server->path('b'));
+
+        $this->assertStringContainsString(
+            '/b/dir is '.$this->server->path('a/dir').' under another path',
+            (string) $this->answer(fn (\Closure $done) => $this->transport->rename('a/dir', to: 'b/dir', done: $done)),
+        );
+        $this->assertSame(['x.php'], $this->namesIn('a/dir'));
+        $this->assertSame(['dir'], $this->namesIn('a'), 'nothing set aside left');
+    }
+
+    /** Where stat gives every entry one inode, a link to a folder renamed only in case is still renamed, and said so — where case is ignored. */
+    public function testALinkRenamedInCaseOnAMountWithNoInodesIsRenamed(): void
+    {
+        $this->server->write('theirs/in.txt', content: 'theirs');
+        \symlink($this->server->path('theirs'), $this->server->path('link'));
+        $bin = new TempProject();
+        $bin->write('stat', content: "#!/bin/sh\necho 1:0\n");
+        \chmod($bin->path('stat'), permissions: 0o755);
+        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+
+        $this->assertNull($this->answer(fn (\Closure $done) => $this->transport->rename('link', to: 'LINK', done: $done)));
+        $this->assertTrue(\is_link($this->server->path('LINK')));
+        $this->assertSame(['in.txt'], $this->namesIn('theirs'));
     }
 
     /** @return list<string> */

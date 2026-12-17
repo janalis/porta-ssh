@@ -125,31 +125,27 @@ mkdir -- "$1"';
      * folder set aside is. A link to a folder, which every listing shows as
      * one, is replaced the same — the link set aside, never what it leads to.
      *
-     * Anything else onto a folder, or onto a link to one, is refused: put
-     * there since it was listed, `mv` moved it INTO it, under a name no
-     * listing here shows. But not a folder, or a link to one, renamed only
-     * in case, on a disk that ignores case, told by its own device and inode,
-     * a link's not followed: moved through a name no listing shows, as a GNU
-     * `mv` takes a link to a folder at the new name for the folder to move
-     * into. A file renamed in case is a plain `mv`, as a hard link's other
-     * name is too. Nor a folder replaced by what leads to it — a link onto
-     * its own folder, which the replace would delete — nor, on a mount that
-     * numbers no entry, any folder by another: those are not told apart, and
-     * refused.
+     * What was set aside may be the folder itself: on a disk that ignores
+     * case, under the name renamed only in case — then it is put at the new
+     * name, the rename made — or under another path, through a link above
+     * it — then it is put back, and refused. Told by the folder's name gone
+     * with it, not by stat, which may say nothing or give every entry one
+     * inode. A link left leading nowhere led into what was set aside — onto
+     * the folder it leads to, or one that holds it: put back, and refused, as
+     * the replace would delete what it leads to. Anything else onto a folder, or a link to one, is
+     * refused too: put there since it was listed, `mv` moved it INTO it,
+     * under a name no listing here shows.
      */
     private const string RENAME = 'mkdir -p -- "$(dirname -- "$2")" || exit
-'.self::ENTRY.'
-e=$(entry "$1")
-if [ -d "$1" ] && [ -n "$e" ] && [ "${e##*:}" != 0 ] && [ "$e" = "$(entry "$2")" ]; then
-  t=$(mktemp -d "$(dirname -- "$2")/.porta.XXXXXX") || exit
-  mv -- "$1" "$t/x" || { rmdir -- "$t"; exit 1; }
-  if mv -- "$t/x" "$2"; then rmdir -- "$t"; exit 0; fi
-  mv -- "$t/x" "$1" && rmdir -- "$t"; exit 1
-fi
 if [ -d "$1" ] && [ -d "$2" ]; then
-  if [ ! -h "$2" ] && [ "$1" -ef "$2" ]; then echo "$2 is not told from $1 on the server: not moved over" >&2; exit 1; fi
   t=$(mktemp -d "$(dirname -- "$2")/.porta.XXXXXX") || exit
   mv -- "$2" "$t/x" || { rmdir -- "$t"; exit 1; }
+  if [ ! -e "$1" ]; then
+    if [ -h "$1" ]; then mv -- "$t/x" "$2" && rmdir -- "$t"; echo "$2 holds what $1 leads to: not moved over" >&2; exit 1; fi
+    mv -- "$t/x" "$2" && rmdir -- "$t" || exit 1
+    [ "$(dirname -- "$1")" = "$(dirname -- "$2")" ] && exit 0
+    echo "$2 is $1 under another path: not moved over" >&2; exit 1
+  fi
   if mv -- "$1" "$2"; then rm -rf -- "$t"; exit 0; fi
   if [ -e "$2" ] || [ -h "$2" ]; then echo "$2 is partly moved; what was there is at $t/x" >&2; exit 1; fi
   mv -- "$t/x" "$2" && rmdir -- "$t"; exit 1
