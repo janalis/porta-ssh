@@ -505,6 +505,83 @@ final class SshTransportTest extends TestCase
         $this->assertSame(['in.txt'], $this->namesIn('theirs'));
     }
 
+    /** A folder gone meanwhile, while the one it replaces was set aside, is no rename made: put back, and said. */
+    public function testAFolderGoneWhileTheOneItReplacesWasSetAsideIsNotSaidMoved(): void
+    {
+        $this->server->write('lib/x.php', content: 'x');
+        $this->server->write('theirs/in.txt', content: 'theirs');
+
+        $answer = $this->racing(fn (\Closure $done) => $this->transport->rename('lib', to: 'theirs', done: $done), afterSetAside: 'rm -rf '.\escapeshellarg($this->server->path('lib')));
+
+        $this->assertStringContainsString('/lib is gone: not moved over', (string) $answer);
+        $this->assertSame(['in.txt'], $this->namesIn('theirs'));
+        $this->assertSame([], \array_values(\array_filter($this->namesIn(''), static fn (string $name): bool => \str_starts_with($name, '.porta.'))), 'nothing set aside left');
+    }
+
+    /** Something made meanwhile where the folder set aside goes back is not moved into: said, with where that folder is. */
+    public function testAFolderSetAsideIsNotPutBackIntoOneMadeMeanwhile(): void
+    {
+        $this->server->write('lib/x.php', content: 'x');
+        $this->server->write('theirs/in.txt', content: 'theirs');
+        $race = 'rm -rf '.\escapeshellarg($this->server->path('lib')).' && mkdir '.\escapeshellarg($this->server->path('theirs'));
+
+        $answer = (string) $this->racing(fn (\Closure $done) => $this->transport->rename('lib', to: 'theirs', done: $done), afterSetAside: $race);
+
+        $this->assertStringContainsString('/theirs was made meanwhile; what was there is at ', $answer);
+        $this->assertSame([], $this->namesIn('theirs'), 'nothing moved into it');
+        $at = [];
+        $this->assertSame(1, \preg_match('/ is at (\\S+)$/', \trim($answer), $at), 'said where');
+        $this->assertSame(['in.txt'], \array_values(\array_diff((array) \scandir($at[1]), ['.', '..'])), 'theirs whole there');
+    }
+
+    /** A link to nothing made meanwhile where the folder set aside goes back is someone's too: not replaced. */
+    public function testAFolderSetAsideIsNotPutBackOverALinkMadeMeanwhile(): void
+    {
+        $this->server->write('lib/x.php', content: 'x');
+        $this->server->write('theirs/in.txt', content: 'theirs');
+        $race = 'rm -rf '.\escapeshellarg($this->server->path('lib')).' && ln -s /nonexistent '.\escapeshellarg($this->server->path('theirs'));
+
+        $answer = (string) $this->racing(fn (\Closure $done) => $this->transport->rename('lib', to: 'theirs', done: $done), afterSetAside: $race);
+
+        $this->assertStringContainsString('/theirs was made meanwhile', $answer);
+        $this->assertTrue(\is_link($this->server->path('theirs')), 'the link left');
+    }
+
+    /** A folder set aside that cannot be put back is said, with where it is: no listing shows it. */
+    public function testAFolderSetAsideThatCannotBePutBackIsSaidWhereItIs(): void
+    {
+        $this->server->write('lib/x.php', content: 'x');
+        $this->server->write('theirs/in.txt', content: 'theirs');
+
+        $answer = (string) $this->racing(
+            fn (\Closure $done) => $this->transport->rename('lib', to: 'theirs', done: $done),
+            afterSetAside: 'rm -rf '.\escapeshellarg($this->server->path('lib')),
+            failing: 2,
+        );
+
+        $this->assertStringContainsString('what was at '.$this->server->path('theirs').' is at ', $answer);
+    }
+
+    /**
+     * $call's answer with a `mv` that runs $afterSetAside once its first call
+     * — the set-aside — is made, and fails its call number $failing.
+     */
+    private function racing(\Closure $call, string $afterSetAside, int $failing = 0): mixed
+    {
+        $bin = new TempProject();
+        $count = $bin->path('count');
+        $bin->write('mv', content: \sprintf(
+            "#!/bin/sh\nn=\$((\$(cat %1\$s 2>/dev/null || echo 0) + 1)); echo \$n > %1\$s\n[ \"\$n\" = %2\$d ] && { echo refused >&2; exit 1; }\n/bin/mv \"\$@\" || exit\n[ \"\$n\" = 1 ] && { %3\$s; }\nexit 0\n",
+            \escapeshellarg($count),
+            $failing,
+            $afterSetAside,
+        ));
+        \chmod($bin->path('mv'), permissions: 0o755);
+        \putenv('PATH='.$bin->dir.':'.(string) \getenv('PATH')); // put back after the test: PreservesPath
+
+        return $this->answer($call);
+    }
+
     /** @return list<string> */
     private function namesIn(string $relative): array
     {

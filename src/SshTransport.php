@@ -130,7 +130,10 @@ mkdir -- "$1"';
      * name, the rename made — or under another path, through a link above
      * it — then it is put back, and refused. Told by the folder's name gone
      * with it, not by stat, which may say nothing or give every entry one
-     * inode. A link left leading nowhere led into what was set aside — onto
+     * inode — and by the name still found once it is put back, so one gone
+     * meanwhile is no rename made. Put back over nothing only: what was made
+     * there meanwhile is not moved into, and the error says where what was
+     * set aside is. A link left leading nowhere led into what was set aside — onto
      * the folder it leads to, or one that holds it: put back, and refused, as
      * the replace would delete what it leads to. Anything else onto a folder, or a link to one, is
      * refused too: put there since it was listed, `mv` moved it INTO it,
@@ -141,10 +144,13 @@ if [ -d "$1" ] && [ -d "$2" ]; then
   t=$(mktemp -d "$(dirname -- "$2")/.porta.XXXXXX") || exit
   mv -- "$2" "$t/x" || { rmdir -- "$t"; exit 1; }
   if [ ! -e "$1" ]; then
-    if [ -h "$1" ]; then mv -- "$t/x" "$2" && rmdir -- "$t"; echo "$2 holds what $1 leads to: not moved over" >&2; exit 1; fi
-    mv -- "$t/x" "$2" && rmdir -- "$t" || exit 1
-    [ "$(dirname -- "$1")" = "$(dirname -- "$2")" ] && exit 0
-    echo "$2 is $1 under another path: not moved over" >&2; exit 1
+    if [ -e "$2" ] || [ -h "$2" ]; then echo "$2 was made meanwhile; what was there is at $t/x" >&2; exit 1; fi
+    d=0; [ -h "$1" ] && d=1
+    mv -- "$t/x" "$2" || { echo "what was at $2 is at $t/x" >&2; exit 1; }
+    rmdir -- "$t"
+    if [ "$d" = 1 ]; then echo "$2 holds what $1 leads to: not moved over" >&2; exit 1; fi
+    if [ "$(dirname -- "$1")" = "$(dirname -- "$2")" ] && [ -e "$1" ]; then exit 0; fi
+    echo "$2 is $1 under another path, or $1 is gone: not moved over" >&2; exit 1
   fi
   if mv -- "$1" "$2"; then rm -rf -- "$t"; exit 0; fi
   if [ -e "$2" ] || [ -h "$2" ]; then echo "$2 is partly moved; what was there is at $t/x" >&2; exit 1; fi
